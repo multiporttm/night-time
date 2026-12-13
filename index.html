@@ -112,8 +112,8 @@
 
 <div id="controls" onclick="event.stopPropagation()">
   <div id="audioBar">
-    <button id="rainBtn" onclick="toggleRain()">Rain: Off</button>
-    <input type="range" id="volSlider" min="0" max="1" step="0.01" value="0.6" oninput="updateVolume(this.value)">
+    <button id="rainBtn" onclick="toggleRain()">Forest Rain: Off</button>
+    <input type="range" id="volSlider" min="0" max="1" step="0.01" value="0.65" oninput="updateVolume(this.value)">
   </div>
   <div id="hint" onclick="toggleFullScreen()">Click anywhere to enter full screen</div>
 </div>
@@ -146,79 +146,77 @@
   let audioCtx = null;
   let rainPlaying = false;
   let masterGain = null;
-  let dropTimer = null;
 
-  function initRainAudio() {
+  function initForestRain() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     masterGain = audioCtx.createGain();
     masterGain.gain.value = 0;
     masterGain.connect(audioCtx.destination);
 
-    // 1. Soft background rain wash (filtered brown noise with gentle modulation)
-    const bufferSize = 5 * audioCtx.sampleRate;
-    const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let lastOut = 0.0;
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      data[i] = (lastOut + (0.02 * white)) / 1.02;
-      lastOut = data[i];
-      data[i] *= 0.8;
+    const sampleRate = audioCtx.sampleRate;
+    const durationSec = 10; // Long 10-second loop so no repetition is noticeable
+    const bufferSize = sampleRate * durationSec;
+    const buffer = audioCtx.createBuffer(2, bufferSize, sampleRate); // Stereo!
+
+    // Generate stereo forest rain: canopy rumble + leaf patter + stochastic leaf drips
+    for (let ch = 0; ch < 2; ch++) {
+      const out = buffer.getChannelData(ch);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      let env = 0;
+      let swellPhase = ch * 1.7; // Offset stereo channels for wide forest immersion
+
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+
+        // Pink noise base (natural leaf/canopy rustle)
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.05;
+        b6 = white * 0.115926;
+
+        // Slow organic gust/swell across trees
+        swellPhase += 0.000035;
+        const swell = 0.85 + 0.15 * Math.sin(swellPhase);
+
+        // Random micro-impulses (water droplets hitting leaves/soil - pure noise clicks, zero pitch)
+        if (Math.random() < 0.0022) {
+          env = 0.18 + Math.random() * 0.25;
+        }
+        env *= 0.985; // Ultra-fast 4ms decay like a real water splash on a leaf
+
+        const dropletHit = white * env * 0.45;
+        out[i] = (pink * swell) + dropletHit;
+      }
     }
 
-    const rainBed = audioCtx.createBufferSource();
-    rainBed.buffer = buffer;
-    rainBed.loop = true;
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
 
-    const bandpass = audioCtx.createBiquadFilter();
-    bandpass.type = 'bandpass';
-    bandpass.frequency.value = 450;
-    bandpass.Q.value = 0.6;
+    // Shape EQ to match damp forest acoustics (warm mids, soft high-end)
+    const highpass = audioCtx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 110;
 
     const lowpass = audioCtx.createBiquadFilter();
     lowpass.type = 'lowpass';
-    lowpass.frequency.value = 900;
+    lowpass.frequency.value = 2600;
 
-    const bedGain = audioCtx.createGain();
-    bedGain.gain.value = 0.55;
+    const leafPresence = audioCtx.createBiquadFilter();
+    leafPresence.type = 'peaking';
+    leafPresence.frequency.value = 1350;
+    leafPresence.Q.value = 0.8;
+    leafPresence.gain.value = 3.5;
 
-    rainBed.connect(bandpass);
-    bandpass.connect(lowpass);
-    lowpass.connect(bedGain);
-    bedGain.connect(masterGain);
-    rainBed.start(0);
-
-    // 2. Individual randomized raindrop patters
-    function spawnDrop() {
-      if (!rainPlaying) return;
-      const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const dropGain = audioCtx.createGain();
-
-      // Randomize pitch and duration for natural droplet variety
-      const startFreq = 600 + Math.random() * 1400;
-      const duration = 0.03 + Math.random() * 0.05;
-      const volume = 0.015 + Math.random() * 0.04;
-
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(startFreq * 1.6, now + duration);
-
-      dropGain.gain.setValueAtTime(0.0001, now);
-      dropGain.gain.linearRampToValueAtTime(volume, now + 0.005);
-      dropGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-      osc.connect(dropGain);
-      dropGain.connect(masterGain);
-
-      osc.start(now);
-      osc.stop(now + duration + 0.01);
-
-      // Schedule next drop at random intervals (15ms to 90ms)
-      dropTimer = setTimeout(spawnDrop, 15 + Math.random() * 75);
-    }
-
-    initRainAudio.spawnDrop = spawnDrop;
+    source.connect(highpass);
+    highpass.connect(leafPresence);
+    leafPresence.connect(lowpass);
+    lowpass.connect(masterGain);
+    source.start(0);
   }
 
   function toggleRain() {
@@ -226,7 +224,7 @@
     const targetVol = parseFloat(document.getElementById('volSlider').value);
 
     if (!audioCtx) {
-      initRainAudio();
+      initForestRain();
     }
     if (audioCtx.state === 'suspended') {
       audioCtx.resume();
@@ -234,15 +232,13 @@
 
     if (!rainPlaying) {
       rainPlaying = true;
-      masterGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.4);
-      initRainAudio.spawnDrop();
-      btn.textContent = 'Rain: On';
+      masterGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.5);
+      btn.textContent = 'Forest Rain: On';
       btn.classList.add('active');
     } else {
       rainPlaying = false;
-      clearTimeout(dropTimer);
-      masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.25);
-      btn.textContent = 'Rain: Off';
+      masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.3);
+      btn.textContent = 'Forest Rain: Off';
       btn.classList.remove('active');
     }
   }
