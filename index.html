@@ -22,7 +22,7 @@
   :fullscreen {
     cursor: none;
   }
-  :fullscreen #hint {
+  :fullscreen #controls {
     display: none;
   }
   #clock {
@@ -39,10 +39,36 @@
     margin-top: 1.5vh;
     letter-spacing: 0.02em;
   }
-  #hint {
+  #controls {
     position: fixed;
     bottom: 4vh;
-    font-size: 1.1rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  #rainBtn {
+    background: #111111;
+    color: #777777;
+    border: 1px solid #333333;
+    padding: 8px 18px;
+    border-radius: 20px;
+    font-family: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  #rainBtn:hover {
+    border-color: #555555;
+    color: #999999;
+  }
+  #rainBtn.active {
+    background: #1a242b;
+    color: #8ab4f8;
+    border-color: #3a506b;
+  }
+  #hint {
+    font-size: 1rem;
     color: #444444;
     letter-spacing: 0.03em;
   }
@@ -51,7 +77,12 @@
 <body onclick="toggleFullScreen()">
 <div id="clock"></div>
 <div id="date"></div>
-<div id="hint">Click anywhere to enter full screen</div>
+
+<div id="controls">
+  <button id="rainBtn" onclick="toggleRain(event)">Rain Sounds: Off</button>
+  <div id="hint">Click anywhere to enter full screen</div>
+</div>
+
 <script>
   function updateClock() {
     const now = new Date();
@@ -74,6 +105,78 @@
       document.documentElement.requestFullscreen();
     } else if (document.exitFullscreen) {
       document.exitFullscreen();
+    }
+  }
+
+  let audioCtx = null;
+  let rainPlaying = false;
+  let masterGain = null;
+
+  function initRainAudio() {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const bufferSize = 4 * audioCtx.sampleRate;
+    const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+
+    // Generate smooth pink-brown noise for natural rainfall
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      output[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+      b6 = white * 0.115926;
+    }
+
+    const whiteNoise = audioCtx.createBufferSource();
+    whiteNoise.buffer = noiseBuffer;
+    whiteNoise.loop = true;
+
+    // Filter frequencies to sound like soft steady rain
+    const lowpass = audioCtx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 1100;
+
+    const highpass = audioCtx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 120;
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0;
+
+    whiteNoise.connect(highpass);
+    highpass.connect(lowpass);
+    lowpass.connect(masterGain);
+    masterGain.connect(audioCtx.destination);
+    whiteNoise.start(0);
+  }
+
+  function toggleRain(event) {
+    event.stopPropagation(); // Prevents triggering full screen when clicking the button
+    const btn = document.getElementById('rainBtn');
+
+    if (!audioCtx) {
+      initRainAudio();
+    }
+
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+
+    if (!rainPlaying) {
+      masterGain.gain.setTargetAtTime(0.8, audioCtx.currentTime, 0.5);
+      rainPlaying = true;
+      btn.textContent = 'Rain Sounds: On';
+      btn.classList.add('active');
+    } else {
+      masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.3);
+      rainPlaying = false;
+      btn.textContent = 'Rain Sounds: Off';
+      btn.classList.remove('active');
     }
   }
 </script>
