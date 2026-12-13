@@ -45,27 +45,59 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: 14px;
+  }
+  #audioBar {
+    display: flex;
+    align-items: center;
     gap: 12px;
+    background: #0d0d0d;
+    border: 1px solid #262626;
+    padding: 8px 16px;
+    border-radius: 24px;
   }
   #rainBtn {
-    background: #111111;
+    background: transparent;
     color: #777777;
-    border: 1px solid #333333;
-    padding: 8px 18px;
-    border-radius: 20px;
+    border: none;
     font-family: inherit;
     font-size: 0.95rem;
     cursor: pointer;
-    transition: all 0.2s ease;
+    padding: 4px 8px;
+    transition: color 0.2s ease;
   }
   #rainBtn:hover {
-    border-color: #555555;
-    color: #999999;
+    color: #aaaaaa;
   }
   #rainBtn.active {
-    background: #1a242b;
     color: #8ab4f8;
-    border-color: #3a506b;
+  }
+  #volSlider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 110px;
+    height: 4px;
+    background: #2a2a2a;
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+  #volSlider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #777777;
+    cursor: pointer;
+  }
+  #volSlider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: none;
+    border-radius: 50%;
+    background: #777777;
+    cursor: pointer;
   }
   #hint {
     font-size: 1rem;
@@ -78,9 +110,12 @@
 <div id="clock"></div>
 <div id="date"></div>
 
-<div id="controls">
-  <button id="rainBtn" onclick="toggleRain(event)">Rain Sounds: Off</button>
-  <div id="hint">Click anywhere to enter full screen</div>
+<div id="controls" onclick="event.stopPropagation()">
+  <div id="audioBar">
+    <button id="rainBtn" onclick="toggleRain()">Rain: Off</button>
+    <input type="range" id="volSlider" min="0" max="1" step="0.01" value="0.6" oninput="updateVolume(this.value)">
+  </div>
+  <div id="hint" onclick="toggleFullScreen()">Click anywhere to enter full screen</div>
 </div>
 
 <script>
@@ -111,72 +146,110 @@
   let audioCtx = null;
   let rainPlaying = false;
   let masterGain = null;
+  let dropTimer = null;
 
   function initRainAudio() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const bufferSize = 4 * audioCtx.sampleRate;
-    const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-    const output = noiseBuffer.getChannelData(0);
-
-    // Generate smooth pink-brown noise for natural rainfall
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      output[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
-      b6 = white * 0.115926;
-    }
-
-    const whiteNoise = audioCtx.createBufferSource();
-    whiteNoise.buffer = noiseBuffer;
-    whiteNoise.loop = true;
-
-    // Filter frequencies to sound like soft steady rain
-    const lowpass = audioCtx.createBiquadFilter();
-    lowpass.type = 'lowpass';
-    lowpass.frequency.value = 1100;
-
-    const highpass = audioCtx.createBiquadFilter();
-    highpass.type = 'highpass';
-    highpass.frequency.value = 120;
-
     masterGain = audioCtx.createGain();
     masterGain.gain.value = 0;
-
-    whiteNoise.connect(highpass);
-    highpass.connect(lowpass);
-    lowpass.connect(masterGain);
     masterGain.connect(audioCtx.destination);
-    whiteNoise.start(0);
+
+    // 1. Soft background rain wash (filtered brown noise with gentle modulation)
+    const bufferSize = 5 * audioCtx.sampleRate;
+    const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0.0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = (lastOut + (0.02 * white)) / 1.02;
+      lastOut = data[i];
+      data[i] *= 0.8;
+    }
+
+    const rainBed = audioCtx.createBufferSource();
+    rainBed.buffer = buffer;
+    rainBed.loop = true;
+
+    const bandpass = audioCtx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.frequency.value = 450;
+    bandpass.Q.value = 0.6;
+
+    const lowpass = audioCtx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 900;
+
+    const bedGain = audioCtx.createGain();
+    bedGain.gain.value = 0.55;
+
+    rainBed.connect(bandpass);
+    bandpass.connect(lowpass);
+    lowpass.connect(bedGain);
+    bedGain.connect(masterGain);
+    rainBed.start(0);
+
+    // 2. Individual randomized raindrop patters
+    function spawnDrop() {
+      if (!rainPlaying) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const dropGain = audioCtx.createGain();
+
+      // Randomize pitch and duration for natural droplet variety
+      const startFreq = 600 + Math.random() * 1400;
+      const duration = 0.03 + Math.random() * 0.05;
+      const volume = 0.015 + Math.random() * 0.04;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(startFreq * 1.6, now + duration);
+
+      dropGain.gain.setValueAtTime(0.0001, now);
+      dropGain.gain.linearRampToValueAtTime(volume, now + 0.005);
+      dropGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(dropGain);
+      dropGain.connect(masterGain);
+
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+
+      // Schedule next drop at random intervals (15ms to 90ms)
+      dropTimer = setTimeout(spawnDrop, 15 + Math.random() * 75);
+    }
+
+    initRainAudio.spawnDrop = spawnDrop;
   }
 
-  function toggleRain(event) {
-    event.stopPropagation(); // Prevents triggering full screen when clicking the button
+  function toggleRain() {
     const btn = document.getElementById('rainBtn');
+    const targetVol = parseFloat(document.getElementById('volSlider').value);
 
     if (!audioCtx) {
       initRainAudio();
     }
-
     if (audioCtx.state === 'suspended') {
       audioCtx.resume();
     }
 
     if (!rainPlaying) {
-      masterGain.gain.setTargetAtTime(0.8, audioCtx.currentTime, 0.5);
       rainPlaying = true;
-      btn.textContent = 'Rain Sounds: On';
+      masterGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.4);
+      initRainAudio.spawnDrop();
+      btn.textContent = 'Rain: On';
       btn.classList.add('active');
     } else {
-      masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.3);
       rainPlaying = false;
-      btn.textContent = 'Rain Sounds: Off';
+      clearTimeout(dropTimer);
+      masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.25);
+      btn.textContent = 'Rain: Off';
       btn.classList.remove('active');
+    }
+  }
+
+  function updateVolume(val) {
+    if (audioCtx && rainPlaying) {
+      masterGain.gain.setTargetAtTime(parseFloat(val), audioCtx.currentTime, 0.05);
     }
   }
 </script>
