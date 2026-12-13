@@ -113,10 +113,7 @@
 <div id="clock"></div>
 <div id="date"></div>
 
-<audio id="rainAudio" loop preload="auto" crossorigin="anonymous">
-  <source src="https://wikimedia.org" type="audio/ogg">
-  <source src="https://wikimedia.org" type="audio/ogg">
-</audio>
+<audio id="rainAudio" src="Rain_(1).ogg" loop preload="auto"></audio>
 
 <div id="controls" onclick="event.stopPropagation()">
   <div id="audioBar">
@@ -157,13 +154,11 @@
 
   function toggleRain() {
     if (audio.paused) {
-      btn.textContent = 'Loading...';
       audio.play().then(() => {
         btn.textContent = 'Forest Rain: On';
         btn.classList.add('active');
-      }).catch((err) => {
-        btn.textContent = 'Playback blocked';
-        console.error(err);
+      }).catch(() => {
+        btn.textContent = 'Check Rain_(1).ogg path';
       });
     } else {
       audio.pause();
