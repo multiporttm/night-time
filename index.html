@@ -17,8 +17,10 @@
     align-items: center;
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
     user-select: none;
-    cursor: none;
     overflow: hidden;
+  }
+  :fullscreen {
+    cursor: none;
   }
   #clock {
     font-size: 14vw;
@@ -36,7 +38,7 @@
   }
 </style>
 </head>
-<body>
+<body onclick="toggleFullScreen()">
 <div id="clock"></div>
 <div id="date"></div>
 <script>
@@ -55,6 +57,14 @@
   }
   updateClock();
   setInterval(updateClock, 1000);
+
+  function toggleFullScreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen();
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen();
+    }
+  }
 </script>
 </body>
 </html>
